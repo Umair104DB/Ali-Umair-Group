@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Combined khata · Ali Umair Group{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">OWNER CONSOLIDATED LEDGER</div><h1>{{ anchor.name }} · Combined khata</h1><p class="muted">{% if anchor.phone %}Phone: {{ anchor.phone }}{% else %}No phone number saved. Only this shop's customer record is included.{% endif %}</p><p class="muted">Entries are combined across matching customer phone numbers in all shops. Managers continue to see only their own shop's ledger.</p></div>
+  <div class="balance-card"><span>Combined outstanding balance</span><strong>{{ balance|money }}</strong><span>{{ matched_count }} customer record(s) across shops</span>{% if current_user.role == 'owner' %}<form method="post" action="{{ url_for('send_combined_khata_sms', customer_id=anchor.id) }}"><button class="btn btn-primary">SMS combined khata</button></form>{% endif %}</div>
+</div>
+<section class="panel"><h2>Breakdown by shop</h2><div class="table-wrap"><table><thead><tr><th>Shop</th><th>Customer record</th><th>Phone</th><th>Shop balance</th><th>Shop ledger</th></tr></thead><tbody>
+{% for item in customers %}<tr><td>{{ item.customer.shop_name }}</td><td>{{ item.customer.name }}{% if not item.customer.active %} <span class="muted small">(inactive)</span>{% endif %}</td><td>{{ item.customer.phone or 'Not saved' }}</td><td class="{{ 'negative' if item.balance < 0 else '' }}">{{ item.balance|money }}</td><td><a class="btn btn-small" href="{{ url_for('customer_khata', customer_id=item.customer.id) }}">Open shop khata</a></td></tr>{% endfor %}
+</tbody></table></div></section>
+<section class="panel"><h2>Combined transaction history</h2><div class="table-wrap"><table><thead><tr><th>Date</th><th>Shop</th><th>Customer</th><th>Type</th><th>Amount</th><th>Note</th><th>Recorded by</th></tr></thead><tbody>
+{% for e in entries %}<tr><td>{{ e.created_at }}</td><td>{{ e.shop_name }}</td><td>{{ e.customer_name }}</td><td>{{ e.kind|title }}</td><td class="{{ 'negative' if e.kind == 'payment' else '' }}">{{ e.amount_paisa|money }}</td><td>{{ e.note }}</td><td>{{ e.full_name }}</td></tr>{% else %}<tr><td colspan="7">No khata entries found for this person.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

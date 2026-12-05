@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+khataflow.db
+static/uploads/products/*
+!static/uploads/products/.gitkeep

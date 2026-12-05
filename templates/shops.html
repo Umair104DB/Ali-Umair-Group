@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block title %}Shops · Ali Umair Group{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">BUSINESS SETUP</div><h1>Shops</h1><p class="muted">Create and manage your shop locations.</p></div></div>
+<div class="split-layout"><section class="panel"><h2>Add a shop</h2><form method="post" class="stack"><label>Shop name<input name="name" required placeholder="e.g. Main Market Shop"></label><label>Location<input name="location" placeholder="Area or city"></label><button class="btn btn-primary">Add shop</button></form></section>
+<section class="panel"><h2>All shops</h2><div class="table-wrap"><table><thead><tr><th>Name</th><th>Location</th><th>Status</th><th>Actions</th></tr></thead><tbody>{% for s in shops %}<tr><td>{{ s.name }}</td><td>{{ s.location }}</td><td>{{ 'Active' if s.active else 'Removed' }}</td><td>{% if s.active %}<form method="post" action="{{ url_for('deactivate_shop', shop_id=s.id) }}" onsubmit="return confirm('Remove this shop from active shops?')"><button class="btn btn-small btn-danger">Remove</button></form>{% else %}<span class="muted small">Removed</span>{% endif %}</td></tr>{% else %}<tr><td colspan="4">No shops created yet.</td></tr>{% endfor %}</tbody></table></div></section></div>
+{% endblock %}

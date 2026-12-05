@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}Log in · Ali Umair Group{% endblock %}
+{% block content %}
+<section class="auth-card auth-animated">
+  <div class="auth-orb orb-one"></div><div class="auth-orb orb-two"></div>
+  <div class="logo-mark">AU</div><div class="eyebrow">Built on trust, Driven by purpose</div><h1>Welcome to Ali Umair Group</h1><p class="muted">Sign in to manage your shop operations.</p>
+  <form method="post" class="stack">
+    <label>Username<input name="username" required autocomplete="username"></label>
+    <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn btn-primary" type="submit">Log in</button>
+  </form>
+  <p class="small muted">Contact Manager for account setup</p>
+</section>
+{% endblock %}

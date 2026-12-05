@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#635bdb">
+  <title>{% block title %}Ali Umair Group{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="{{ url_for('dashboard') if current_user else url_for('login') }}" >Ali Umair Group <span>Private</span></a>
+  <div class="top-actions">
+    <button class="lang-btn" type="button" onclick="toggleLanguage()">اردو / English</button>
+    {% if current_user %}
+    <span class="user-label">{{ current_user.full_name }} · {{ current_user.role|title }}</span>
+    <form method="post" action="{{ url_for('logout') }}"><button class="btn btn-quiet" type="submit">Sign out</button></form>
+    {% endif %}
+  </div>
+</header>
+{% if current_user %}
+<nav class="nav">
+  <a href="{{ url_for('dashboard') }}">Home</a>
+  <a href="{{ url_for('public_store') }}" target="_blank" rel="noopener">Public website ↗</a>
+  {% if current_user.role == 'owner' %}<a href="{{ url_for('shops') }}">Shops</a>{% endif %}
+  <a href="{{ url_for('products') }}">Products</a>
+  <a href="{{ url_for('customers') }}">Customers / Khata</a>
+  <a href="{{ url_for('sales') }}">Sales</a>
+  <a href="{{ url_for('expenses') }}">Expenses</a>
+  <a href="{{ url_for('reports') }}">Daily reports</a>
+  {% if current_user.role in ['owner','manager'] %}<a href="{{ url_for('users') }}">Accounts</a>{% endif %}
+  <a href="{{ url_for('messages') }}">Messages</a>
+  <a href="{{ url_for('activity') }}">Activity</a>
+</nav>
+{% endif %}
+<main class="container page-enter">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}<div class="flash-list">{% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="footer">Ali Umair Group · Private shop operations · PKR</footer>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.nav a').forEach(a => { if (a.href === location.href || (a.pathname !== '/' && location.pathname.startsWith(a.pathname))) a.classList.add('active'); });
+  document.querySelectorAll('.stat strong').forEach((el) => { el.classList.add('count-in'); });
+});
+function toggleLanguage() {
+  const current = document.documentElement.lang;
+  if (current === 'en') {
+    document.documentElement.lang = 'ur';
+    document.body.classList.add('urdu-mode');
+    alert('Urdu layout preview enabled. Full Urdu translations can be added next.');
+  } else {
+    document.documentElement.lang = 'en';
+    document.body.classList.remove('urdu-mode');
+  }
+}
+</script>
+</body>
+</html>

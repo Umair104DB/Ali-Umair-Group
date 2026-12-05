@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block title %}Dashboard · Ali Umair Group{% endblock %}
+{% block content %}
+<div class="page-heading"><div><div class="eyebrow">OVERVIEW</div><h1>{% if current_user.role == 'owner' %}Business dashboard{% else %}Shop dashboard{% endif %}</h1><p class="muted">Your daily shop activity at a glance.</p></div><a class="btn btn-primary" href="{{ url_for('reports') }}">View daily report</a></div>
+<div class="stats-grid">
+  <article class="stat"><span>Today's sales</span><strong>{{ today_sales|money }}</strong><small>All accessible shops</small></article>
+  <article class="stat"><span>Today's expenses</span><strong>{{ today_expenses|money }}</strong><small>Recorded today</small></article>
+  <article class="stat"><span>Low-stock products</span><strong>{{ low_stock }}</strong><small>Quantity 5 or less</small></article>
+  <article class="stat"><span>Customer khata outstanding</span><strong>{{ outstanding|money }}</strong><small>Credits minus payments</small></article>
+</div>
+<div class="section-heading"><h2>Quick actions</h2></div>
+<div class="action-grid">
+  <a class="action-card" href="{{ url_for('sales') }}"><span class="action-icon">＋</span><b>Record a sale</b><small>Update stock and sales</small></a>
+  <a class="action-card" href="{{ url_for('products') }}"><span class="action-icon">▦</span><b>Products</b><small>View inventory</small></a>
+  <a class="action-card" href="{{ url_for('customers') }}"><span class="action-icon">♙</span><b>Customer khata</b><small>Balances and payments</small></a>
+  <a class="action-card" href="{{ url_for('expenses') }}"><span class="action-icon">₨</span><b>Add expense</b><small>Track shop spending</small></a>
+</div>
+{% if shops %}
+<div class="section-heading"><h2>Your shops</h2><a href="{{ url_for('shops') }}">Manage shops</a></div>
+<div class="table-wrap"><table><thead><tr><th>Shop</th><th>Location</th><th>Products</th></tr></thead><tbody>{% for s in shops %}<tr><td>{{ s.name }}</td><td>{{ s.location or 'Not set' }}</td><td>{{ s.product_count }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<div class="section-heading"><h2>Recent activity</h2><a href="{{ url_for('activity') }}">View all</a></div>
+<div class="table-wrap"><table><thead><tr><th>Time</th><th>Shop</th><th>User</th><th>Activity</th><th>Details</th></tr></thead><tbody>{% for a in recent %}<tr><td>{{ a.created_at }}</td><td>{{ a.shop_name or 'Business' }}</td><td>{{ a.full_name or 'System' }}</td><td>{{ a.action }}</td><td>{{ a.details }}</td></tr>{% else %}<tr><td colspan="5">No activity yet.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}
