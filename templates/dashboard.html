@@ -11,7 +11,7 @@
 <div class="action-grid">
   <a class="action-card" href="{{ url_for('sales') }}"><span class="action-icon">＋</span><b>Record a sale</b><small>Update stock and sales</small></a>
   <a class="action-card" href="{{ url_for('products') }}"><span class="action-icon">▦</span><b>Products</b><small>View inventory</small></a>
-  <a class="action-card" href="{{ url_for('customers') }}"><span class="action-icon">♙</span><b>Customer khata</b><small>Balances and payments</small></a>
+  <a class="action-card" href="{{ url_for('owner_khata') if current_user.role == 'owner' else url_for('customers') }}"><span class="action-icon">♙</span><b>Customer khata</b><small>All-shop customer balances and history</small></a>
   <a class="action-card" href="{{ url_for('expenses') }}"><span class="action-icon">₨</span><b>Add expense</b><small>Track shop spending</small></a>
 </div>
 {% if shops %}

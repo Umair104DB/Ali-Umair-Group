@@ -24,7 +24,7 @@
   <a href="{{ url_for('public_store') }}" target="_blank" rel="noopener">Public website ↗</a>
   {% if current_user.role == 'owner' %}<a href="{{ url_for('shops') }}">Shops</a>{% endif %}
   <a href="{{ url_for('products') }}">Products</a>
-  <a href="{{ url_for('customers') }}">Customers / Khata</a>
+  <a href="{{ url_for('owner_khata') if current_user.role == 'owner' else url_for('customers') }}">Customer Khata</a>
   <a href="{{ url_for('sales') }}">Sales</a>
   <a href="{{ url_for('expenses') }}">Expenses</a>
   <a href="{{ url_for('reports') }}">Daily reports</a>
