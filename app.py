@@ -142,7 +142,7 @@ def current_user():
 
 @app.context_processor
 def inject_globals():
-    return {"current_user": current_user(), "today": date.today().isoformat()}
+    return {"current_user": current_user(), "today": date.today().isoformat(), "current_datetime": datetime.now().strftime("%Y-%m-%dT%H:%M")}
 
 def login_required(fn):
     @wraps(fn)
@@ -291,6 +291,20 @@ def shops():
     rows = db().execute("SELECT * FROM shops ORDER BY name").fetchall()
     return render_template("shops.html", shops=rows)
 
+@app.route("/shops/<int:shop_id>/edit", methods=["GET", "POST"])
+@roles_required("owner")
+def edit_shop(shop_id):
+    shop = db().execute("SELECT * FROM shops WHERE id=?", (shop_id,)).fetchone()
+    if not shop: abort(404)
+    if request.method == "POST":
+        name=request.form.get("name", "").strip(); location=request.form.get("location", "").strip()
+        if not name: flash("Shop name is required.", "error")
+        else:
+            db().execute("UPDATE shops SET name=?,location=? WHERE id=?", (name,location,shop_id)); db().commit()
+            log_action("Shop edited", name, shop_id=shop_id); flash("Shop details updated.", "success")
+            return redirect(url_for("shops"))
+    return render_template("edit_shop.html", shop=shop)
+
 @app.route("/shops/<int:shop_id>/deactivate", methods=["POST"])
 @roles_required("owner")
 def deactivate_shop(shop_id):
@@ -337,12 +351,46 @@ def users():
         rows = db().execute("SELECT u.*,s.name shop_name FROM users u LEFT JOIN shops s ON s.id=u.shop_id WHERE u.shop_id=? ORDER BY u.role,u.full_name", (user["shop_id"],)).fetchall()
     return render_template("users.html", users=rows, shops=shops_list)
 
+@app.route("/users/<int:user_id>/edit", methods=["GET", "POST"])
+@roles_required("owner", "manager")
+def edit_user(user_id):
+    actor = current_user()
+    target = db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    if not target or target["role"] == "owner" or (actor["role"] == "manager" and (target["shop_id"] != actor["shop_id"] or target["role"] != "worker")):
+        abort(404)
+    if request.method == "POST":
+        username = request.form.get("username", "").strip().lower()
+        full_name = request.form.get("full_name", "").strip()
+        password = request.form.get("password", "")
+        role = request.form.get("role", target["role"])
+        shop_id = request.form.get("shop_id", type=int)
+        if actor["role"] == "manager":
+            role, shop_id = "worker", actor["shop_id"]
+        if not username or not full_name or role not in ("manager", "worker") or not shop_id or (password and len(password) < 10):
+            flash("Enter a valid username, name, role and shop. A new password must contain at least 10 characters.", "error")
+        elif actor["role"] != "owner" and shop_id != actor["shop_id"]:
+            abort(403)
+        else:
+            try:
+                if password:
+                    db().execute("UPDATE users SET username=?,full_name=?,password_hash=?,role=?,shop_id=? WHERE id=?", (username, full_name, hash_password(password), role, shop_id, user_id))
+                else:
+                    db().execute("UPDATE users SET username=?,full_name=?,role=?,shop_id=? WHERE id=?", (username, full_name, role, shop_id, user_id))
+                db().commit()
+                log_action("Account edited", f"{username} ({role})", shop_id=shop_id)
+                flash("Account details updated.", "success")
+                return redirect(url_for("users"))
+            except sqlite3.IntegrityError:
+                flash("That username is already in use.", "error")
+    shops_list = db().execute("SELECT * FROM shops WHERE active=1 ORDER BY name").fetchall() if actor["role"] == "owner" else db().execute("SELECT * FROM shops WHERE id=?", (actor["shop_id"],)).fetchall()
+    return render_template("edit_user.html", account=target, shops=shops_list)
+
 @app.route("/users/<int:user_id>/toggle", methods=["POST"])
 @roles_required("owner", "manager")
 def toggle_user(user_id):
     actor = current_user()
     target = db().execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
-    if not target or target["role"] == "owner" or (actor["role"] == "manager" and target["shop_id"] != actor["shop_id"]):
+    if not target or target["role"] == "owner" or (actor["role"] == "manager" and (target["shop_id"] != actor["shop_id"] or target["role"] != "worker")):
         abort(403)
     if target["id"] == actor["id"]:
         flash("You cannot disable your own account.", "error")
@@ -416,6 +464,21 @@ def public_store():
     contact = "".join(ch for ch in os.environ.get("PUBLIC_CONTACT_WHATSAPP", "") if ch.isdigit())
     return render_template("store.html", products=products_rows, shops=shops, search=search, selected_shop=selected_shop, whatsapp_number=contact)
 
+@app.route("/products/<int:product_id>/edit", methods=["GET", "POST"])
+@roles_required("owner", "manager")
+def edit_product(product_id):
+    product=db().execute("SELECT * FROM products WHERE id=?",(product_id,)).fetchone()
+    if not product: abort(404)
+    require_shop(product["shop_id"])
+    if request.method == "POST":
+        name=request.form.get("name", "").strip(); sku=request.form.get("sku", "").strip(); category=request.form.get("category", "General").strip() or "General"
+        description=request.form.get("description", "").strip(); quantity=request.form.get("quantity", type=int, default=-1); price=to_paisa(request.form.get("price")); cost=to_paisa(request.form.get("cost"))
+        if not name or quantity < 0 or price < 0 or cost < 0: flash("Check product details and numeric values.", "error")
+        else:
+            db().execute("UPDATE products SET name=?,sku=?,category=?,description=?,quantity=?,price_paisa=?,cost_paisa=? WHERE id=?",(name,sku,category,description,quantity,price,cost,product_id));db().commit()
+            log_action("Product edited",name,shop_id=product["shop_id"]);flash("Product updated.","success");return redirect(url_for("products"))
+    return render_template("edit_product.html", product=product)
+
 @app.route("/products/<int:product_id>/stock", methods=["POST"])
 @roles_required("owner", "manager")
 def adjust_stock(product_id):
@@ -474,6 +537,20 @@ def customers():
     shops_list = db().execute("SELECT * FROM shops WHERE active=1 ORDER BY name").fetchall() if user["role"] == "owner" else []
     return render_template("customers.html", customers=rows, shops=shops_list)
 
+@app.route("/customers/<int:customer_id>/edit", methods=["GET", "POST"])
+@roles_required("owner", "manager")
+def edit_customer(customer_id):
+    customer=db().execute("SELECT * FROM customers WHERE id=?",(customer_id,)).fetchone()
+    if not customer: abort(404)
+    require_shop(customer["shop_id"])
+    if request.method == "POST":
+        name=request.form.get("name", "").strip(); phone=request.form.get("phone", "").strip(); notes=request.form.get("notes", "").strip()
+        if not name: flash("Customer name is required.","error")
+        else:
+            db().execute("UPDATE customers SET name=?,phone=?,notes=? WHERE id=?",(name,phone,notes,customer_id));db().commit()
+            log_action("Customer edited",name,shop_id=customer["shop_id"]);flash("Customer updated.","success");return redirect(url_for("customers"))
+    return render_template("edit_customer_local.html", customer=customer)
+
 @app.route("/customers/<int:customer_id>/deactivate", methods=["POST"])
 @roles_required("owner", "manager")
 def deactivate_customer(customer_id):
@@ -490,7 +567,7 @@ def deactivate_customer(customer_id):
 @app.route("/customers/<int:customer_id>/khata", methods=["GET", "POST"])
 @login_required
 def customer_khata(customer_id):
-    customer = db().execute("SELECT * FROM customers WHERE id=? AND active=1", (customer_id,)).fetchone()
+    customer = db().execute("SELECT * FROM customers WHERE id=?" + ("" if current_user()["role"] == "owner" else " AND active=1"), (customer_id,)).fetchone()
     if not customer:
         abort(404)
     require_shop(customer["shop_id"])
@@ -507,7 +584,11 @@ def customer_khata(customer_id):
             log_action("Khata entry added", f"{customer['name']}: {kind} {amount}", shop_id=customer["shop_id"])
             flash("Khata entry saved.", "success")
             return redirect(url_for("customer_khata", customer_id=customer_id))
-    entries = db().execute("SELECT k.*,u.full_name FROM khata_entries k JOIN users u ON u.id=k.created_by WHERE k.customer_id=? ORDER BY k.id DESC", (customer_id,)).fetchall()
+    entries = db().execute("""SELECT k.*,u.full_name,
+        CASE WHEN k.note LIKE 'Credit sale #%'
+        THEN CAST(substr(k.note,14) AS INTEGER) ELSE NULL END AS linked_sale_id
+        FROM khata_entries k JOIN users u ON u.id=k.created_by
+        WHERE k.customer_id=? ORDER BY k.id DESC""", (customer_id,)).fetchall()
     balance = sum(e["amount_paisa"] if e["kind"]=="credit" else -e["amount_paisa"] for e in entries)
     return render_template("khata.html", customer=customer, entries=entries, balance=balance)
 
@@ -652,6 +733,72 @@ def normalize_phone(phone):
         digits = "0" + digits
     return digits
 
+@app.route("/owner-khata")
+@roles_required("owner")
+def owner_khata():
+    all_customers = db().execute("SELECT c.*, s.name AS shop_name FROM customers c JOIN shops s ON s.id=c.shop_id ORDER BY c.name, s.name").fetchall()
+    groups = {}
+    for c in all_customers:
+        key = ("phone", normalize_phone(c["phone"])) if normalize_phone(c["phone"]) else ("single", c["id"])
+        groups.setdefault(key, []).append(c)
+    rows = []
+    for group in groups.values():
+        ids = [c["id"] for c in group]
+        marks = ",".join("?" for _ in ids)
+        bal = db().execute(f"""SELECT COALESCE(SUM(CASE WHEN kind='credit' THEN amount_paisa ELSE -amount_paisa END),0) balance
+            FROM khata_entries WHERE customer_id IN ({marks})""", ids).fetchone()["balance"]
+        anchor = group[0]
+        rows.append({"anchor_id": anchor["id"], "name": anchor["name"], "phone": anchor["phone"], "balance": bal})
+    rows.sort(key=lambda x: x["name"].casefold())
+    return render_template("owner_khata.html", customers=rows)
+
+
+@app.route("/customers/<int:customer_id>/group-edit", methods=["GET", "POST"])
+@roles_required("owner")
+def edit_customer_group(customer_id):
+    anchor = db().execute("SELECT * FROM customers WHERE id=?", (customer_id,)).fetchone()
+    if not anchor:
+        abort(404)
+    phone_key = normalize_phone(anchor["phone"])
+    all_rows = db().execute("SELECT * FROM customers").fetchall()
+    matched = [c for c in all_rows if (normalize_phone(c["phone"]) == phone_key if phone_key else c["id"] == customer_id)]
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        phone = request.form.get("phone", "").strip()
+        if not name:
+            flash("Customer name is required.", "error")
+        else:
+            ids = [c["id"] for c in matched]
+            marks = ",".join("?" for _ in ids)
+            db().execute(f"UPDATE customers SET name=?, phone=? WHERE id IN ({marks})", [name, phone, *ids])
+            db().commit()
+            log_action("Customer group edited", f"{name}, records={len(ids)}", shop_id=anchor["shop_id"])
+            flash("Customer details updated across matching shop accounts.", "success")
+            return redirect(url_for("owner_khata"))
+    return render_template("edit_customer.html", customer=anchor, matched_count=len(matched))
+
+
+@app.route("/customers/<int:customer_id>/permanent-delete", methods=["POST"])
+@roles_required("owner")
+def permanently_delete_customer_group(customer_id):
+    anchor = db().execute("SELECT * FROM customers WHERE id=?", (customer_id,)).fetchone()
+    if not anchor:
+        abort(404)
+    phone_key = normalize_phone(anchor["phone"])
+    all_rows = db().execute("SELECT * FROM customers").fetchall()
+    matched = [c for c in all_rows if (normalize_phone(c["phone"]) == phone_key if phone_key else c["id"] == customer_id)]
+    ids = [c["id"] for c in matched]
+    marks = ",".join("?" for _ in ids)
+    db().execute(f"UPDATE sales SET customer_id=NULL WHERE customer_id IN ({marks})", ids)
+    db().execute(f"UPDATE message_logs SET customer_id=NULL WHERE customer_id IN ({marks})", ids)
+    db().execute(f"DELETE FROM khata_entries WHERE customer_id IN ({marks})", ids)
+    db().execute(f"DELETE FROM customers WHERE id IN ({marks})", ids)
+    db().commit()
+    log_action("Customer permanently deleted", f"{anchor['name']}, records={len(ids)}", shop_id=anchor["shop_id"])
+    flash("Customer and all matching khata records were permanently deleted. Sale and message records were retained without the customer link.", "success")
+    return redirect(url_for("owner_khata"))
+
+
 @app.route("/combined-khata/<int:customer_id>")
 @roles_required("owner")
 def combined_customer_khata(customer_id):
@@ -674,7 +821,9 @@ def combined_customer_khata(customer_id):
     placeholders = ",".join("?" for _ in customer_ids)
     entries = db().execute(
         f"""SELECT k.*, c.name AS customer_name, c.phone AS customer_phone,
-                   s.name AS shop_name, u.full_name
+                   s.name AS shop_name, u.full_name,
+                   CASE WHEN k.note LIKE 'Credit sale #%'
+                   THEN CAST(substr(k.note,14) AS INTEGER) ELSE NULL END AS linked_sale_id
             FROM khata_entries k
             JOIN customers c ON c.id=k.customer_id
             JOIN shops s ON s.id=k.shop_id
@@ -697,10 +846,33 @@ def combined_customer_khata(customer_id):
         ).fetchone()
         per_customer.append({"customer": customer, "balance": balance_row["balance"]})
 
+    all_shops = db().execute("SELECT * FROM shops ORDER BY name").fetchall()
+    customer_by_shop = {item["customer"]["shop_id"]: item for item in per_customer}
+    shop_cards = []
+    for shop in all_shops:
+        item = customer_by_shop.get(shop["id"])
+        shop_cards.append({"shop": shop, "customer": item["customer"] if item else None, "balance": item["balance"] if item else 0})
     return render_template(
-        "combined_khata.html", anchor=anchor, customers=per_customer,
+        "combined_khata.html", anchor=anchor, customers=per_customer, shop_cards=shop_cards,
         entries=entries, balance=total_balance, matched_count=len(matched),
     )
+
+@app.route("/combined-khata/<int:customer_id>/shop/<int:shop_id>")
+@roles_required("owner")
+def combined_shop_khata(customer_id, shop_id):
+    anchor = db().execute("SELECT * FROM customers WHERE id=?", (customer_id,)).fetchone()
+    shop = db().execute("SELECT * FROM shops WHERE id=?", (shop_id,)).fetchone()
+    if not anchor or not shop:
+        abort(404)
+    phone_key = normalize_phone(anchor["phone"])
+    candidates = db().execute("SELECT * FROM customers WHERE shop_id=?", (shop_id,)).fetchall()
+    customer = next((c for c in candidates if normalize_phone(c["phone"]) == phone_key), None) if phone_key else (anchor if anchor["shop_id"] == shop_id else None)
+    entries = []
+    balance = 0
+    if customer:
+        entries = db().execute("SELECT k.*,u.full_name,CASE WHEN k.note LIKE 'Credit sale #%' THEN CAST(substr(k.note,14) AS INTEGER) ELSE NULL END AS linked_sale_id FROM khata_entries k JOIN users u ON u.id=k.created_by WHERE k.customer_id=? ORDER BY k.created_at DESC,k.id DESC", (customer["id"],)).fetchall()
+        balance = sum(e["amount_paisa"] if e["kind"] == "credit" else -e["amount_paisa"] for e in entries)
+    return render_template("combined_shop_khata.html", anchor=anchor, shop=shop, customer=customer, entries=entries, balance=balance)
 
 @app.route("/combined-khata/<int:customer_id>/send-sms", methods=["POST"])
 @roles_required("owner")
@@ -740,6 +912,31 @@ def messages():
     return render_template("messages.html", messages=rows, sms_configured=sms_gateway_configured())
 
 
+@app.route("/khata/<int:entry_id>/edit", methods=["GET", "POST"])
+@roles_required("owner", "manager")
+def edit_khata_entry(entry_id):
+    entry = db().execute("SELECT * FROM khata_entries WHERE id=?", (entry_id,)).fetchone()
+    if not entry:
+        abort(404)
+    require_shop(entry["shop_id"])
+    if entry["note"].startswith("Credit sale #"):
+        flash("Credit sale entries must be corrected by editing or deleting the linked sale.", "error")
+        return redirect(url_for("customer_khata", customer_id=entry["customer_id"]))
+    if request.method == "POST":
+        kind = request.form.get("kind")
+        amount = to_paisa(request.form.get("amount"))
+        note = request.form.get("note", "").strip()
+        if kind not in ("credit", "payment") or amount <= 0:
+            flash("Choose a valid type and amount above zero.", "error")
+        else:
+            db().execute("UPDATE khata_entries SET kind=?, amount_paisa=?, note=? WHERE id=?", (kind, amount, note, entry_id))
+            db().commit()
+            log_action("Khata entry edited", f"Entry #{entry_id}", shop_id=entry["shop_id"])
+            flash("Khata entry updated.", "success")
+            return redirect(url_for("customer_khata", customer_id=entry["customer_id"]))
+    return render_template("edit_khata.html", entry=entry)
+
+
 @app.route("/khata/<int:entry_id>/delete", methods=["POST"])
 @roles_required("owner", "manager")
 def delete_khata_entry(entry_id):
@@ -768,6 +965,13 @@ def sales():
         customer_id = request.form.get("customer_id", type=int) or None
         qty = request.form.get("quantity", type=int, default=0)
         payment_type = request.form.get("payment_type", "cash")
+        sale_datetime = request.form.get("sale_datetime", "").strip().replace("T", " ")
+        if not sale_datetime:
+            sale_datetime = now()
+        try:
+            datetime.strptime(sale_datetime, "%Y-%m-%d %H:%M")
+        except ValueError:
+            sale_datetime = now()
         p = db().execute("SELECT * FROM products WHERE id=? AND shop_id=? AND active=1", (product_id,shop_id)).fetchone()
         c = db().execute("SELECT * FROM customers WHERE id=? AND shop_id=? AND active=1", (customer_id,shop_id)).fetchone() if customer_id else None
         if not p or qty <= 0 or qty > p["quantity"] or payment_type not in ("cash","credit") or (payment_type=="credit" and not c):
@@ -775,11 +979,11 @@ def sales():
         else:
             total = qty * p["price_paisa"]
             cur = db().execute("INSERT INTO sales(shop_id,product_id,customer_id,quantity,unit_price_paisa,total_paisa,payment_type,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                               (shop_id,product_id,customer_id,qty,p["price_paisa"],total,payment_type,session["user_id"],now()))
+                               (shop_id,product_id,customer_id,qty,p["price_paisa"],total,payment_type,session["user_id"],sale_datetime + (":00" if len(sale_datetime)==16 else "")))
             db().execute("UPDATE products SET quantity=quantity-? WHERE id=?", (qty,product_id))
             if payment_type == "credit":
                 db().execute("INSERT INTO khata_entries(shop_id,customer_id,kind,amount_paisa,note,created_by,created_at) VALUES(?,?,?,?,?,?,?)",
-                             (shop_id,customer_id,"credit",total,f"Credit sale #{cur.lastrowid}",session["user_id"],now()))
+                             (shop_id,customer_id,"credit",total,f"Credit sale #{cur.lastrowid}",session["user_id"],sale_datetime + (":00" if len(sale_datetime)==16 else "")))
             db().commit()
             log_action("Sale recorded", f"{p['name']} x{qty}, total={total}, type={payment_type}", shop_id=shop_id)
             flash("Sale recorded and stock updated.", "success")
@@ -788,9 +992,61 @@ def sales():
     ph = ",".join("?" for _ in ids) or "NULL"
     products_list = db().execute(f"SELECT * FROM products WHERE shop_id IN ({ph}) AND active=1 AND quantity>0 ORDER BY name",ids).fetchall()
     customers_list = db().execute(f"SELECT * FROM customers WHERE shop_id IN ({ph}) AND active=1 ORDER BY name",ids).fetchall()
-    rows = db().execute(f"SELECT sa.*,p.name product_name,c.name customer_name,s.name shop_name,u.full_name FROM sales sa JOIN products p ON p.id=sa.product_id LEFT JOIN customers c ON c.id=sa.customer_id JOIN shops s ON s.id=sa.shop_id JOIN users u ON u.id=sa.created_by WHERE sa.shop_id IN ({ph}) ORDER BY sa.id DESC LIMIT 100",ids).fetchall()
+    selected_date = request.args.get("date", "").strip()
+    if selected_date:
+        try:
+            date.fromisoformat(selected_date)
+            rows = db().execute(f"SELECT sa.*,p.name product_name,c.name customer_name,s.name shop_name,u.full_name FROM sales sa JOIN products p ON p.id=sa.product_id LEFT JOIN customers c ON c.id=sa.customer_id JOIN shops s ON s.id=sa.shop_id JOIN users u ON u.id=sa.created_by WHERE sa.shop_id IN ({ph}) AND date(sa.created_at)=? ORDER BY sa.created_at DESC,sa.id DESC", [*ids, selected_date]).fetchall()
+        except ValueError:
+            selected_date = ""
+    if not selected_date:
+        rows = db().execute(f"SELECT sa.*,p.name product_name,c.name customer_name,s.name shop_name,u.full_name FROM sales sa JOIN products p ON p.id=sa.product_id LEFT JOIN customers c ON c.id=sa.customer_id JOIN shops s ON s.id=sa.shop_id JOIN users u ON u.id=sa.created_by WHERE sa.shop_id IN ({ph}) ORDER BY sa.created_at DESC,sa.id DESC LIMIT 200",ids).fetchall()
     shops_list = db().execute("SELECT * FROM shops WHERE active=1 ORDER BY name").fetchall() if user["role"]=="owner" else []
-    return render_template("sales.html", products=products_list, customers=customers_list, sales=rows, shops=shops_list)
+    return render_template("sales.html", products=products_list, customers=customers_list, sales=rows, shops=shops_list, selected_date=selected_date)
+
+@app.route("/sales/<int:sale_id>/edit", methods=["GET", "POST"])
+@roles_required("owner", "manager")
+def edit_sale(sale_id):
+    sale = db().execute("SELECT * FROM sales WHERE id=?", (sale_id,)).fetchone()
+    if not sale:
+        abort(404)
+    require_shop(sale["shop_id"])
+    if request.method == "POST":
+        product_id = request.form.get("product_id", type=int)
+        customer_id = request.form.get("customer_id", type=int) or None
+        qty = request.form.get("quantity", type=int, default=0)
+        payment_type = request.form.get("payment_type", "cash")
+        sale_datetime = request.form.get("sale_datetime", "").strip().replace("T", " ")
+        try:
+            datetime.strptime(sale_datetime, "%Y-%m-%d %H:%M")
+        except ValueError:
+            flash("Choose a valid sale date and time.", "error")
+            sale_datetime = ""
+        product = db().execute("SELECT * FROM products WHERE id=? AND shop_id=?", (product_id, sale["shop_id"])).fetchone()
+        customer = db().execute("SELECT * FROM customers WHERE id=? AND shop_id=?", (customer_id, sale["shop_id"])).fetchone() if customer_id else None
+        available = None
+        if product:
+            available = product["quantity"] + (sale["quantity"] if product_id == sale["product_id"] else 0)
+        if not sale_datetime:
+            pass
+        elif not product or qty <= 0 or qty > available or payment_type not in ("cash", "credit") or (payment_type == "credit" and not customer):
+            flash("Check product, stock, quantity, payment type and customer.", "error")
+        else:
+            conn = db()
+            conn.execute("UPDATE products SET quantity=quantity+? WHERE id=?", (sale["quantity"], sale["product_id"]))
+            total = qty * product["price_paisa"]
+            conn.execute("UPDATE products SET quantity=quantity-? WHERE id=?", (qty, product_id))
+            conn.execute("UPDATE sales SET product_id=?,customer_id=?,quantity=?,unit_price_paisa=?,total_paisa=?,payment_type=?,created_at=? WHERE id=?", (product_id, customer_id, qty, product["price_paisa"], total, payment_type, sale_datetime + ":00", sale_id))
+            conn.execute("DELETE FROM khata_entries WHERE note=?", (f"Credit sale #{sale_id}",))
+            if payment_type == "credit":
+                conn.execute("INSERT INTO khata_entries(shop_id,customer_id,kind,amount_paisa,note,created_by,created_at) VALUES(?,?,?,?,?,?,?)", (sale["shop_id"], customer_id, "credit", total, f"Credit sale #{sale_id}", session["user_id"], sale_datetime + ":00"))
+            conn.commit()
+            log_action("Sale edited", f"Sale #{sale_id}, total={total}", shop_id=sale["shop_id"])
+            flash("Sale updated. Stock and linked customer khata were recalculated.", "success")
+            return redirect(url_for("sales", date=sale_datetime[:10]))
+    products = db().execute("SELECT * FROM products WHERE shop_id=? ORDER BY name", (sale["shop_id"],)).fetchall()
+    customers = db().execute("SELECT * FROM customers WHERE shop_id=? ORDER BY name", (sale["shop_id"],)).fetchall()
+    return render_template("edit_sale.html", sale=sale, products=products, customers=customers)
 
 @app.route("/sales/<int:sale_id>/send-sms", methods=["POST"])
 @roles_required("owner", "manager")
@@ -873,6 +1129,27 @@ def expenses():
     rows=db().execute(f"SELECT e.*,s.name shop_name,u.full_name FROM expenses e JOIN shops s ON s.id=e.shop_id JOIN users u ON u.id=e.created_by WHERE e.shop_id IN ({ph}) ORDER BY e.id DESC LIMIT 100",ids).fetchall()
     shops_list=db().execute("SELECT * FROM shops WHERE active=1 ORDER BY name").fetchall() if user["role"]=="owner" else []
     return render_template("expenses.html", expenses=rows, shops=shops_list)
+
+@app.route("/expenses/<int:expense_id>/edit", methods=["GET", "POST"])
+@roles_required("owner", "manager")
+def edit_expense(expense_id):
+    expense = db().execute("SELECT * FROM expenses WHERE id=?", (expense_id,)).fetchone()
+    if not expense:
+        abort(404)
+    require_shop(expense["shop_id"])
+    if request.method == "POST":
+        title = request.form.get("title", "").strip()
+        amount = to_paisa(request.form.get("amount"))
+        note = request.form.get("note", "").strip()
+        if not title or amount <= 0:
+            flash("Enter a description and an amount above zero.", "error")
+        else:
+            db().execute("UPDATE expenses SET title=?,amount_paisa=?,note=? WHERE id=?", (title, amount, note, expense_id))
+            db().commit()
+            log_action("Expense edited", f"{title}: {amount}", shop_id=expense["shop_id"])
+            flash("Expense updated.", "success")
+            return redirect(url_for("expenses"))
+    return render_template("edit_expense.html", expense=expense)
 
 @app.route("/expenses/<int:expense_id>/delete", methods=["POST"])
 @roles_required("owner", "manager")
