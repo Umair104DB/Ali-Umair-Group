@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Accounts · Ali Umair Group{% endblock %}
 {% block content %}
-<div class="page-heading"><div><div class="eyebrow">ACCESS CONTROL</div><h1>Accounts</h1><p class="muted">{% if current_user.role == 'owner' %}Create managers and assign them to a shop.{% else %}Create worker accounts for your shop.{% endif %}</p></div></div>
+<div class="page-heading"><div><div class="eyebrow">Access control</div><h1>Accounts</h1><p class="muted">{% if current_user.role == 'owner' %}Create managers and assign them to a shop.{% else %}Create worker accounts for your shop.{% endif %}</p></div></div>
 <div class="split-layout"><section class="panel"><h2>Create account</h2><form method="post" class="stack">
 <label>Full name<input name="full_name" required></label><label>Username<input name="username" required></label><label>Temporary password, at least 10 characters<input type="password" name="password" minlength="10" required></label>
 {% if current_user.role == 'owner' %}<label>Role<select name="role"><option value="manager">Manager</option><option value="worker">Worker</option></select></label>{% else %}<input type="hidden" name="role" value="worker">{% endif %}

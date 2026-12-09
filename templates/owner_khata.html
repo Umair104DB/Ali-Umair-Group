@@ -1,24 +1,9 @@
-{% extends "base.html" %}{% block title %}All customer khata · Ali Umair Group<script>
-function filterRows() {
-  const query = (document.getElementById('tableSearch').value || '').toLowerCase();
-  document.querySelectorAll('#dataTable tbody tr').forEach(row => {
-    row.style.display = row.innerText.toLowerCase().includes(query) ? '' : 'none';
-  });
-}
-</script>
-{% endblock %}
+{% extends "base.html" %}{% block title %}All customer khata · Ali Umair Group{% endblock %}
 {% block content %}
-<div class="page-heading"><div><div class="eyebrow">OWNER CUSTOMER LEDGER</div><h1>All customer khata</h1><p class="muted">One customer record per person across all shops. Open the account to see each shop and its full history.</p></div><input id="tableSearch" class="search" placeholder="Search customer or phone..." oninput="filterRows()"></div>
+<div class="page-heading"><div><div class="eyebrow">Owner customer ledger</div><h1>All customer khata</h1><p class="muted">One customer record per person across all shops. Open the account to see each shop and its full history.</p></div><form method="get" class="search-form"><input name="q" value="{{ q }}" class="search" placeholder="Search customer or phone..." autocomplete="off"><button class="btn btn-primary">Search</button>{% if q %}<a class="btn" href="{{ url_for('owner_khata') }}">Clear</a>{% endif %}</form></div>
 <div class="table-wrap"><table id="dataTable"><thead><tr><th>Customer name</th><th>Phone</th><th>Outstanding amount</th><th>Actions</th></tr></thead><tbody>
 {% for c in customers %}<tr><td>{{ c.name }}</td><td>{{ c.phone or 'Not saved' }}</td><td class="{{ 'negative' if c.balance < 0 else '' }}">{{ c.balance|money }}</td><td class="button-row"><a class="btn btn-small btn-primary" href="{{ url_for('combined_customer_khata', customer_id=c.anchor_id) }}">Open khata</a>{% if c.phone %}<form method="post" action="{{ url_for('send_combined_khata_sms', customer_id=c.anchor_id) }}"><button class="btn btn-small">SMS</button></form>{% endif %}<a class="btn btn-small" href="{{ url_for('edit_customer_group', customer_id=c.anchor_id) }}">Edit</a><form method="post" action="{{ url_for('permanently_delete_customer_group', customer_id=c.anchor_id) }}" onsubmit="return confirm('Permanently delete this customer and all matching khata records from every shop? This cannot be undone.')"><button class="btn btn-small btn-danger">Delete</button></form></td></tr>
-{% else %}<tr><td colspan="4">No customer accounts found.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="4">{% if q %}No customers match "{{ q }}".{% else %}No customer accounts found.{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
-<script>
-function filterRows() {
-  const query = (document.getElementById('tableSearch').value || '').toLowerCase();
-  document.querySelectorAll('#dataTable tbody tr').forEach(row => {
-    row.style.display = row.innerText.toLowerCase().includes(query) ? '' : 'none';
-  });
-}
-</script>
+{% if pages > 1 %}<div class="pager"><span class="muted small">{{ total }} customers · page {{ page }} of {{ pages }}</span><div>{% if page > 1 %}<a class="btn btn-small" href="{{ url_for('owner_khata', q=q or None, page=page-1) }}">‹ Previous</a>{% endif %}{% if page < pages %}<a class="btn btn-small btn-primary" href="{{ url_for('owner_khata', q=q or None, page=page+1) }}">Next ›</a>{% endif %}</div></div>{% elif total %}<p class="muted small">{{ total }} customers</p>{% endif %}
 {% endblock %}

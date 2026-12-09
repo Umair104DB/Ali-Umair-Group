@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Daily reports · Ali Umair Group{% endblock %}
 {% block content %}
-<div class="page-heading"><div><div class="eyebrow">REPORTING</div><h1>Daily reports</h1><p class="muted">Review shop performance for a selected date.</p></div><button class="btn btn-quiet no-print" onclick="window.print()">Print report</button></div>
+<div class="page-heading"><div><div class="eyebrow">Reporting</div><h1>Daily reports</h1><p class="muted">Review shop performance for a selected date.</p></div><button class="btn btn-quiet no-print" onclick="window.print()">Print report</button></div>
 <form class="date-filter no-print" method="get"><label>Report date<input type="date" name="date" value="{{ report_date }}"></label><button class="btn btn-primary">View report</button></form>
 <div class="stats-grid"><article class="stat s-blue"><span>Total sales</span><strong>{{ totals.sales|money }}</strong></article><article class="stat s-green"><span>Cash sales</span><strong>{{ totals.cash_sales|money }}</strong></article><article class="stat s-violet"><span>Credit sales</span><strong>{{ totals.credit_sales|money }}</strong></article><article class="stat s-coral"><span>Expenses</span><strong>{{ totals.expenses|money }}</strong></article></div>
 <div class="section-heading"><h2>Shop-wise report, {{ report_date }}</h2></div>

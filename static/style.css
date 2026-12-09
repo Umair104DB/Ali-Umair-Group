@@ -78,7 +78,7 @@ h1{font-size:clamp(23px,2.6vw,29px);font-weight:800;letter-spacing:-.5px;line-he
 h2{font-size:17px;font-weight:700;margin-bottom:16px;letter-spacing:-.2px}
 .muted{color:var(--muted)}
 .small{font-size:12.5px}
-.eyebrow{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:700;letter-spacing:0;text-transform:capitalize;color:var(--blue-dark);background:var(--blue-soft);padding:4px 11px 4px 9px;border-radius:999px;margin-bottom:10px}
+.eyebrow{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:700;letter-spacing:0;color:var(--blue-dark);background:var(--blue-soft);padding:4px 11px 4px 9px;border-radius:999px;margin-bottom:10px}
 .eyebrow:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--blue)}
 .page-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:24px}
 .page-heading p{margin-bottom:12px;max-width:640px}
@@ -282,3 +282,10 @@ td.button-row>*{display:inline-flex;margin:0 6px 4px 0}
 @media(prefers-reduced-motion:reduce){
   *,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
+
+/* ---------- Search form + pagination ---------- */
+.search-form{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.search-form .search{flex:1 1 220px}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:-6px 0 24px}
+.pager>div{display:flex;gap:8px}
+@media(max-width:560px){.search-form{width:100%}.search-form .btn{flex:1}}

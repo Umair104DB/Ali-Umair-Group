@@ -65,9 +65,16 @@ When running on a computer, `127.0.0.1` only works on that computer. To access i
 - This catalogue displays products and prices; it does not accept online payments, reserve stock, or place orders.
 - For customers to access the website outside your computer, deploy the Flask app on a host with HTTPS and persistent storage. Back up the database and uploaded images before deployment. Do not use a temporary filesystem for product images or SQLite data.
 
+## Performance with large data
+
+- The app creates database indexes automatically the first time it starts after this update (takes a few seconds; the database file grows because indexes are stored in it). Do not interrupt that first start.
+- The database now runs in WAL mode, so you will also see `khataflow.db-wal` and `khataflow.db-shm` files next to it. This is normal and is what lets many users work at once.
+- Customer lists and khata histories are paged (50 to 100 rows per page) and searched on the server, so they stay fast with hundreds of thousands of records.
+- `waitress` (in requirements.txt) is used automatically as a multi-user server. Run `pip install -r requirements.txt` once after updating.
+
 ## Backups
 
-Stop the application and copy `khataflow.db` to a secure backup location. Keep backups encrypted and restrict access. Test restoring a backup before relying on the system.
+Stop the application and copy `khataflow.db` (and `khataflow.db-wal` / `khataflow.db-shm` if present) to a secure backup location. Keep backups encrypted and restrict access. Test restoring a backup before relying on the system.
 
 ## Current starter limitations
 

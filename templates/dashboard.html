@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Dashboard · Ali Umair Group{% endblock %}
 {% block content %}
-<div class="page-heading"><div><div class="eyebrow">OVERVIEW</div><h1>{% if current_user.role == 'owner' %}Business dashboard{% else %}Shop dashboard{% endif %}</h1><p class="muted">Your daily shop activity at a glance.</p></div><a class="btn btn-primary" href="{{ url_for('reports') }}">View daily report</a></div>
+<div class="page-heading"><div><div class="eyebrow">Overview</div><h1>{% if current_user.role == 'owner' %}Business dashboard{% else %}Shop dashboard{% endif %}</h1><p class="muted">Your daily shop activity at a glance.</p></div><a class="btn btn-primary" href="{{ url_for('reports') }}">View daily report</a></div>
 <div class="stats-grid">
   <article class="stat s-blue"><span>Today's sales</span><strong>{{ today_sales|money }}</strong><small>All accessible shops</small></article>
   <article class="stat s-coral"><span>Today's expenses</span><strong>{{ today_expenses|money }}</strong><small>Recorded today</small></article>

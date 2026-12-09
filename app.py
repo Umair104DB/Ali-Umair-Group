@@ -7,7 +7,7 @@ import requests
 import uuid
 from werkzeug.utils import secure_filename
 from dotenv import load_dotenv
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from functools import wraps
 from flask import Flask, g, render_template, request, redirect, url_for, session, flash, abort
 
@@ -24,9 +24,14 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 def db():
     if "db" not in g:
-        g.db = sqlite3.connect(DB_PATH)
+        g.db = sqlite3.connect(DB_PATH, timeout=30)
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
+        # Speed settings: larger page cache, memory-mapped reads, in-memory temp tables.
+        g.db.execute("PRAGMA synchronous = NORMAL")
+        g.db.execute("PRAGMA cache_size = -65536")      # 64 MB cache per connection
+        g.db.execute("PRAGMA mmap_size = 268435456")    # 256 MB memory-mapped reads
+        g.db.execute("PRAGMA temp_store = MEMORY")
     return g.db
 
 @app.teardown_appcontext
@@ -109,6 +114,27 @@ def init_db():
       owner_only INTEGER NOT NULL DEFAULT 0
     );
     """)
+    # Performance: write-ahead logging lets many users read while others save.
+    conn.execute("PRAGMA journal_mode = WAL")
+    # Indexes. Without these every page scans the whole table (hundreds of thousands of rows).
+    # The "covering" khata/sales/expenses indexes let totals be summed from the index alone.
+    conn.executescript("""
+    CREATE INDEX IF NOT EXISTS idx_khata_customer ON khata_entries(customer_id, kind, amount_paisa);
+    CREATE INDEX IF NOT EXISTS idx_khata_shop ON khata_entries(shop_id, kind, amount_paisa);
+    CREATE INDEX IF NOT EXISTS idx_customers_shop ON customers(shop_id, active, name);
+    CREATE INDEX IF NOT EXISTS idx_customers_phone ON customers(phone);
+    CREATE INDEX IF NOT EXISTS idx_sales_shop_date ON sales(shop_id, created_at, payment_type, total_paisa);
+    CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(created_at);
+    CREATE INDEX IF NOT EXISTS idx_sales_customer ON sales(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_sales_product ON sales(product_id);
+    CREATE INDEX IF NOT EXISTS idx_expenses_shop_date ON expenses(shop_id, created_at, amount_paisa);
+    CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(created_at);
+    CREATE INDEX IF NOT EXISTS idx_products_shop ON products(shop_id, active, name);
+    CREATE INDEX IF NOT EXISTS idx_activity_shop ON activity_logs(shop_id, id);
+    CREATE INDEX IF NOT EXISTS idx_messages_shop ON message_logs(shop_id, id);
+    """)
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='sqlite_stat1'").fetchone():
+        conn.execute("ANALYZE")  # one-time: teaches SQLite the table sizes so it picks the fast plan
     # Migrate existing databases safely.
     customer_columns = {row[1] for row in conn.execute("PRAGMA table_info(customers)").fetchall()}
     if "sms_consent" not in customer_columns:
@@ -138,7 +164,22 @@ def log_action(action, details="", shop_id=None, user_id=None):
 def current_user():
     if not session.get("user_id"):
         return None
-    return db().execute("SELECT * FROM users WHERE id=? AND active=1", (session["user_id"],)).fetchone()
+    if "_user" not in g or g._user_id != session["user_id"]:
+        g._user = db().execute("SELECT * FROM users WHERE id=? AND active=1", (session["user_id"],)).fetchone()
+        g._user_id = session["user_id"]
+    return g._user
+
+def day_range(day):
+    """Return (start, end) strings so created_at can use its index instead of date(created_at)."""
+    d = date.fromisoformat(day)
+    return d.isoformat(), (d + timedelta(days=1)).isoformat()
+
+PAGE_SIZE = 50
+
+def paginate(total, page, per_page=PAGE_SIZE):
+    pages = max((total + per_page - 1) // per_page, 1)
+    page = min(max(page, 1), pages)
+    return page, pages, (page - 1) * per_page
 
 @app.context_processor
 def inject_globals():
@@ -262,8 +303,9 @@ def dashboard():
     placeholders = ",".join("?" for _ in ids) or "NULL"
     shop_filter = f"shop_id IN ({placeholders})"
     params = ids
-    today_sales = db().execute(f"SELECT COALESCE(SUM(total_paisa),0) n FROM sales WHERE {shop_filter} AND date(created_at)=date('now','localtime')", params).fetchone()["n"]
-    today_expenses = db().execute(f"SELECT COALESCE(SUM(amount_paisa),0) n FROM expenses WHERE {shop_filter} AND date(created_at)=date('now','localtime')", params).fetchone()["n"]
+    d0, d1 = day_range(date.today().isoformat())
+    today_sales = db().execute(f"SELECT COALESCE(SUM(total_paisa),0) n FROM sales WHERE {shop_filter} AND created_at>=? AND created_at<?", [*params, d0, d1]).fetchone()["n"]
+    today_expenses = db().execute(f"SELECT COALESCE(SUM(amount_paisa),0) n FROM expenses WHERE {shop_filter} AND created_at>=? AND created_at<?", [*params, d0, d1]).fetchone()["n"]
     low_stock = db().execute(f"SELECT COUNT(*) n FROM products WHERE {shop_filter} AND active=1 AND quantity<=5", params).fetchone()["n"]
     outstanding = db().execute(f"""
       SELECT COALESCE(SUM(CASE WHEN kind='credit' THEN amount_paisa ELSE -amount_paisa END),0) n
@@ -449,20 +491,30 @@ def products():
 def public_store():
     search = request.args.get("q", "").strip()[:100]
     selected_shop = request.args.get("shop", type=int)
-    shops = db().execute("SELECT DISTINCT s.id,s.name FROM shops s JOIN products p ON p.shop_id=s.id WHERE s.active=1 AND p.active=1 AND p.public_visible=1 ORDER BY s.name").fetchall()
-    sql = "SELECT p.*,s.name shop_name,s.location shop_location FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.active=1 AND p.public_visible=1 AND s.active=1"
-    params = []
+    category = request.args.get("cat", "").strip()[:60]
+    base = "FROM products p JOIN shops s ON s.id=p.shop_id WHERE p.active=1 AND p.public_visible=1 AND s.active=1"
+    shops = db().execute("""SELECT s.id, s.name, s.location, COUNT(p.id) product_count FROM shops s
+        JOIN products p ON p.shop_id=s.id WHERE s.active=1 AND p.active=1 AND p.public_visible=1
+        GROUP BY s.id ORDER BY s.name""").fetchall()
+    categories = db().execute(f"SELECT p.category name, COUNT(*) n {base} GROUP BY p.category ORDER BY n DESC, p.category LIMIT 16").fetchall()
+    where, params = "", []
     if search:
-        sql += " AND (p.name LIKE ? OR p.category LIKE ? OR p.description LIKE ? OR p.sku LIKE ? OR s.name LIKE ?)"
-        term = f"%{search}%"
-        params.extend([term, term, term, term, term])
+        where += " AND (p.name LIKE ? OR p.category LIKE ? OR p.description LIKE ? OR p.sku LIKE ? OR s.name LIKE ?)"
+        params += [f"%{search}%"] * 5
     if selected_shop:
-        sql += " AND s.id=?"
+        where += " AND s.id=?"
         params.append(selected_shop)
-    sql += " ORDER BY s.name,p.name"
-    products_rows = db().execute(sql, params).fetchall()
+    if category:
+        where += " AND p.category=?"
+        params.append(category)
+    total = db().execute(f"SELECT COUNT(*) n {base}{where}", params).fetchone()["n"]
+    page, pages, offset = paginate(total, request.args.get("page", 1, type=int), 24)
+    products_rows = db().execute(f"SELECT p.*,s.name shop_name,s.location shop_location {base}{where} ORDER BY s.name,p.name LIMIT 24 OFFSET ?", [*params, offset]).fetchall()
+    locations = sorted({s_["location"] for s_ in shops if s_["location"]})
     contact = "".join(ch for ch in os.environ.get("PUBLIC_CONTACT_WHATSAPP", "") if ch.isdigit())
-    return render_template("store.html", products=products_rows, shops=shops, search=search, selected_shop=selected_shop, whatsapp_number=contact)
+    return render_template("store.html", products=products_rows, shops=shops, categories=categories, locations=locations,
+                           search=search, selected_shop=selected_shop, category=category, whatsapp_number=contact,
+                           page=page, pages=pages, total=total)
 
 @app.route("/products/<int:product_id>/edit", methods=["GET", "POST"])
 @roles_required("owner", "manager")
@@ -531,11 +583,26 @@ def customers():
             return redirect(url_for("customers"))
     ids = visible_shop_ids()
     placeholders = ",".join("?" for _ in ids) or "NULL"
-    rows = db().execute(f"""SELECT c.*,s.name shop_name,
-      COALESCE((SELECT SUM(CASE WHEN k.kind='credit' THEN k.amount_paisa ELSE -k.amount_paisa END) FROM khata_entries k WHERE k.customer_id=c.id),0) balance
-      FROM customers c JOIN shops s ON s.id=c.shop_id WHERE c.shop_id IN ({placeholders}) AND c.active=1 ORDER BY s.name,c.name""", ids).fetchall()
+    q = request.args.get("q", "").strip()
+    where = f"c.shop_id IN ({placeholders}) AND c.active=1"
+    params = list(ids)
+    if q:
+        where += " AND (c.name LIKE ? OR c.phone LIKE ?)"
+        params += [f"%{q}%", f"%{q}%"]
+    total = db().execute(f"SELECT COUNT(*) n FROM customers c WHERE {where}", params).fetchone()["n"]
+    page, pages, offset = paginate(total, request.args.get("page", 1, type=int))
+    page_rows = db().execute(f"""SELECT c.*,s.name shop_name FROM customers c JOIN shops s ON s.id=c.shop_id
+      WHERE {where} ORDER BY s.name,c.name,c.id LIMIT ? OFFSET ?""", [*params, PAGE_SIZE, offset]).fetchall()
+    # One grouped query for just this page's balances (instead of one scan per customer).
+    balances = {}
+    if page_rows:
+        marks = ",".join("?" for _ in page_rows)
+        for b in db().execute(f"""SELECT customer_id, SUM(CASE WHEN kind='credit' THEN amount_paisa ELSE -amount_paisa END) bal
+            FROM khata_entries WHERE customer_id IN ({marks}) GROUP BY customer_id""", [r["id"] for r in page_rows]):
+            balances[b["customer_id"]] = b["bal"]
+    rows = [{**dict(r), "balance": balances.get(r["id"], 0)} for r in page_rows]
     shops_list = db().execute("SELECT * FROM shops WHERE active=1 ORDER BY name").fetchall() if user["role"] == "owner" else []
-    return render_template("customers.html", customers=rows, shops=shops_list)
+    return render_template("customers.html", customers=rows, shops=shops_list, q=q, page=page, pages=pages, total=total)
 
 @app.route("/customers/<int:customer_id>/edit", methods=["GET", "POST"])
 @roles_required("owner", "manager")
@@ -584,13 +651,17 @@ def customer_khata(customer_id):
             log_action("Khata entry added", f"{customer['name']}: {kind} {amount}", shop_id=customer["shop_id"])
             flash("Khata entry saved.", "success")
             return redirect(url_for("customer_khata", customer_id=customer_id))
+    # Balance comes from SQL; only one page of history is loaded (a customer can have thousands of entries).
+    agg = db().execute("""SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN kind='credit' THEN amount_paisa ELSE -amount_paisa END),0) bal
+        FROM khata_entries WHERE customer_id=?""", (customer_id,)).fetchone()
+    balance = agg["bal"]
+    page, pages, offset = paginate(agg["n"], request.args.get("page", 1, type=int), 100)
     entries = db().execute("""SELECT k.*,u.full_name,
         CASE WHEN k.note LIKE 'Credit sale #%'
         THEN CAST(substr(k.note,14) AS INTEGER) ELSE NULL END AS linked_sale_id
         FROM khata_entries k JOIN users u ON u.id=k.created_by
-        WHERE k.customer_id=? ORDER BY k.id DESC""", (customer_id,)).fetchall()
-    balance = sum(e["amount_paisa"] if e["kind"]=="credit" else -e["amount_paisa"] for e in entries)
-    return render_template("khata.html", customer=customer, entries=entries, balance=balance)
+        WHERE k.customer_id=? ORDER BY k.id DESC LIMIT 100 OFFSET ?""", (customer_id, offset)).fetchall()
+    return render_template("khata.html", customer=customer, entries=entries, balance=balance, page=page, pages=pages, total=agg["n"])
 
 def sms_gateway_configured():
     return bool(os.environ.get("SMS_API_URL", "").strip() and os.environ.get("SMS_API_TOKEN", "").strip())
@@ -736,21 +807,28 @@ def normalize_phone(phone):
 @app.route("/owner-khata")
 @roles_required("owner")
 def owner_khata():
-    all_customers = db().execute("SELECT c.*, s.name AS shop_name FROM customers c JOIN shops s ON s.id=c.shop_id ORDER BY c.name, s.name").fetchall()
+    all_customers = db().execute("""SELECT c.id, c.name, c.phone, s.name AS shop_name,
+        COALESCE(b.balance,0) AS balance
+        FROM customers c JOIN shops s ON s.id=c.shop_id
+        LEFT JOIN (SELECT customer_id, SUM(CASE WHEN kind='credit' THEN amount_paisa ELSE -amount_paisa END) balance
+                   FROM khata_entries GROUP BY customer_id) b ON b.customer_id=c.id
+        ORDER BY c.name, s.name""").fetchall()
     groups = {}
     for c in all_customers:
-        key = ("phone", normalize_phone(c["phone"])) if normalize_phone(c["phone"]) else ("single", c["id"])
-        groups.setdefault(key, []).append(c)
-    rows = []
-    for group in groups.values():
-        ids = [c["id"] for c in group]
-        marks = ",".join("?" for _ in ids)
-        bal = db().execute(f"""SELECT COALESCE(SUM(CASE WHEN kind='credit' THEN amount_paisa ELSE -amount_paisa END),0) balance
-            FROM khata_entries WHERE customer_id IN ({marks})""", ids).fetchone()["balance"]
-        anchor = group[0]
-        rows.append({"anchor_id": anchor["id"], "name": anchor["name"], "phone": anchor["phone"], "balance": bal})
-    rows.sort(key=lambda x: x["name"].casefold())
-    return render_template("owner_khata.html", customers=rows)
+        phone_key = normalize_phone(c["phone"])
+        key = ("phone", phone_key) if phone_key else ("single", c["id"])
+        if key in groups:
+            groups[key]["balance"] += c["balance"]
+        else:
+            groups[key] = {"anchor_id": c["id"], "name": c["name"], "phone": c["phone"], "balance": c["balance"]}
+    rows = sorted(groups.values(), key=lambda x: x["name"].casefold())
+    q = request.args.get("q", "").strip().casefold()
+    if q:
+        rows = [r for r in rows if q in r["name"].casefold() or q in (r["phone"] or "").casefold()]
+    total = len(rows)
+    page, pages, offset = paginate(total, request.args.get("page", 1, type=int), 100)
+    rows = rows[offset:offset + 100]
+    return render_template("owner_khata.html", customers=rows, q=request.args.get("q", "").strip(), page=page, pages=pages, total=total)
 
 
 @app.route("/customers/<int:customer_id>/group-edit", methods=["GET", "POST"])
@@ -819,6 +897,8 @@ def combined_customer_khata(customer_id):
 
     customer_ids = [c["id"] for c in matched]
     placeholders = ",".join("?" for _ in customer_ids)
+    total_entries = db().execute(f"SELECT COUNT(*) n FROM khata_entries WHERE customer_id IN ({placeholders})", customer_ids).fetchone()["n"]
+    page, pages, offset = paginate(total_entries, request.args.get("page", 1, type=int), 100)
     entries = db().execute(
         f"""SELECT k.*, c.name AS customer_name, c.phone AS customer_phone,
                    s.name AS shop_name, u.full_name,
@@ -829,14 +909,10 @@ def combined_customer_khata(customer_id):
             JOIN shops s ON s.id=k.shop_id
             JOIN users u ON u.id=k.created_by
             WHERE k.customer_id IN ({placeholders})
-            ORDER BY k.created_at DESC, k.id DESC""",
-        customer_ids,
+            ORDER BY k.created_at DESC, k.id DESC LIMIT 100 OFFSET ?""",
+        [*customer_ids, offset],
     ).fetchall()
 
-    total_balance = sum(
-        entry["amount_paisa"] if entry["kind"] == "credit" else -entry["amount_paisa"]
-        for entry in entries
-    )
     per_customer = []
     for customer in matched:
         balance_row = db().execute(
@@ -846,6 +922,7 @@ def combined_customer_khata(customer_id):
         ).fetchone()
         per_customer.append({"customer": customer, "balance": balance_row["balance"]})
 
+    total_balance = sum(item["balance"] for item in per_customer)
     all_shops = db().execute("SELECT * FROM shops ORDER BY name").fetchall()
     customer_by_shop = {item["customer"]["shop_id"]: item for item in per_customer}
     shop_cards = []
@@ -855,6 +932,7 @@ def combined_customer_khata(customer_id):
     return render_template(
         "combined_khata.html", anchor=anchor, customers=per_customer, shop_cards=shop_cards,
         entries=entries, balance=total_balance, matched_count=len(matched),
+        page=page, pages=pages, total=total_entries,
     )
 
 @app.route("/combined-khata/<int:customer_id>/shop/<int:shop_id>")
@@ -869,10 +947,14 @@ def combined_shop_khata(customer_id, shop_id):
     customer = next((c for c in candidates if normalize_phone(c["phone"]) == phone_key), None) if phone_key else (anchor if anchor["shop_id"] == shop_id else None)
     entries = []
     balance = 0
+    page, pages, total = 1, 1, 0
     if customer:
-        entries = db().execute("SELECT k.*,u.full_name,CASE WHEN k.note LIKE 'Credit sale #%' THEN CAST(substr(k.note,14) AS INTEGER) ELSE NULL END AS linked_sale_id FROM khata_entries k JOIN users u ON u.id=k.created_by WHERE k.customer_id=? ORDER BY k.created_at DESC,k.id DESC", (customer["id"],)).fetchall()
-        balance = sum(e["amount_paisa"] if e["kind"] == "credit" else -e["amount_paisa"] for e in entries)
-    return render_template("combined_shop_khata.html", anchor=anchor, shop=shop, customer=customer, entries=entries, balance=balance)
+        agg = db().execute("""SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN kind='credit' THEN amount_paisa ELSE -amount_paisa END),0) bal
+            FROM khata_entries WHERE customer_id=?""", (customer["id"],)).fetchone()
+        balance, total = agg["bal"], agg["n"]
+        page, pages, offset = paginate(total, request.args.get("page", 1, type=int), 100)
+        entries = db().execute("SELECT k.*,u.full_name,CASE WHEN k.note LIKE 'Credit sale #%' THEN CAST(substr(k.note,14) AS INTEGER) ELSE NULL END AS linked_sale_id FROM khata_entries k JOIN users u ON u.id=k.created_by WHERE k.customer_id=? ORDER BY k.created_at DESC,k.id DESC LIMIT 100 OFFSET ?", (customer["id"], offset)).fetchall()
+    return render_template("combined_shop_khata.html", anchor=anchor, shop=shop, customer=customer, entries=entries, balance=balance, page=page, pages=pages, total=total)
 
 @app.route("/combined-khata/<int:customer_id>/send-sms", methods=["POST"])
 @roles_required("owner")
@@ -995,8 +1077,8 @@ def sales():
     selected_date = request.args.get("date", "").strip()
     if selected_date:
         try:
-            date.fromisoformat(selected_date)
-            rows = db().execute(f"SELECT sa.*,p.name product_name,c.name customer_name,s.name shop_name,u.full_name FROM sales sa JOIN products p ON p.id=sa.product_id LEFT JOIN customers c ON c.id=sa.customer_id JOIN shops s ON s.id=sa.shop_id JOIN users u ON u.id=sa.created_by WHERE sa.shop_id IN ({ph}) AND date(sa.created_at)=? ORDER BY sa.created_at DESC,sa.id DESC", [*ids, selected_date]).fetchall()
+            d0, d1 = day_range(selected_date)
+            rows = db().execute(f"SELECT sa.*,p.name product_name,c.name customer_name,s.name shop_name,u.full_name FROM sales sa JOIN products p ON p.id=sa.product_id LEFT JOIN customers c ON c.id=sa.customer_id JOIN shops s ON s.id=sa.shop_id JOIN users u ON u.id=sa.created_by WHERE sa.shop_id IN ({ph}) AND sa.created_at>=? AND sa.created_at<? ORDER BY sa.created_at DESC,sa.id DESC", [*ids, d0, d1]).fetchall()
         except ValueError:
             selected_date = ""
     if not selected_date:
@@ -1169,20 +1251,26 @@ def delete_expense(expense_id):
 def reports():
     user=current_user()
     report_date=request.args.get("date", date.today().isoformat())
-    if len(report_date)!=10 or report_date[4:5]!="-" or report_date[7:8]!="-":
+    try:
+        d0, d1 = day_range(report_date)
+    except ValueError:
         report_date=date.today().isoformat()
+        d0, d1 = day_range(report_date)
     ids=visible_shop_ids()
     ph=",".join("?" for _ in ids) or "NULL"
-    params=[report_date]+ids
     rows=db().execute(f"""
       SELECT s.id shop_id,s.name shop_name,
-      COALESCE((SELECT SUM(total_paisa) FROM sales WHERE shop_id=s.id AND date(created_at)=?),0) sales,
-      COALESCE((SELECT SUM(amount_paisa) FROM expenses WHERE shop_id=s.id AND date(created_at)=?),0) expenses,
-      COALESCE((SELECT SUM(total_paisa) FROM sales WHERE shop_id=s.id AND date(created_at)=? AND payment_type='cash'),0) cash_sales,
-      COALESCE((SELECT SUM(total_paisa) FROM sales WHERE shop_id=s.id AND date(created_at)=? AND payment_type='credit'),0) credit_sales,
-      (SELECT COUNT(*) FROM sales WHERE shop_id=s.id AND date(created_at)=?) sale_count
-      FROM shops s WHERE s.id IN ({ph}) ORDER BY s.name
-    """, [report_date]*5+ids).fetchall()
+      COALESCE(sa.total,0) sales, COALESCE(ex.total,0) expenses,
+      COALESCE(sa.cash,0) cash_sales, COALESCE(sa.credit,0) credit_sales, COALESCE(sa.cnt,0) sale_count
+      FROM shops s
+      LEFT JOIN (SELECT shop_id, SUM(total_paisa) total,
+                   SUM(CASE WHEN payment_type='cash' THEN total_paisa ELSE 0 END) cash,
+                   SUM(CASE WHEN payment_type='credit' THEN total_paisa ELSE 0 END) credit, COUNT(*) cnt
+                 FROM sales WHERE created_at>=? AND created_at<? GROUP BY shop_id) sa ON sa.shop_id=s.id
+      LEFT JOIN (SELECT shop_id, SUM(amount_paisa) total FROM expenses
+                 WHERE created_at>=? AND created_at<? GROUP BY shop_id) ex ON ex.shop_id=s.id
+      WHERE s.id IN ({ph}) ORDER BY s.name
+    """, [d0, d1, d0, d1, *ids]).fetchall()
     totals={k:sum(r[k] for r in rows) for k in ("sales","expenses","cash_sales","credit_sales","sale_count")}
     return render_template("reports.html", rows=rows, totals=totals, report_date=report_date)
 
@@ -1204,4 +1292,8 @@ def not_found(_e):
 
 if __name__ == "__main__":
     init_db()
-    app.run(host="127.0.0.1", port=5000, debug=False)
+    try:
+        from waitress import serve   # multi-threaded production server: many users at once
+        serve(app, host="127.0.0.1", port=5000, threads=8)
+    except ImportError:
+        app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)

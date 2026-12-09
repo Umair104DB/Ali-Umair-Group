@@ -1,67 +1,125 @@
+{% macro price(p) -%}{%- set amt = p / 100 -%}Rs. {{ '{:,.0f}'.format(amt) if amt == amt|int else '{:,.2f}'.format(amt) }}{%- endmacro %}
 <!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#11112a">
-  <meta name="description" content="Explore products from all Ali Umair Group shops in one place.">
-  <title>Ali Umair Group | Official Store</title>
+  <meta name="theme-color" content="#0b4a34">
+  <meta name="description" content="Ali Umair Group: farm inputs, flour, dairy, auto parts, oils and fuel from {{ shops|length }} shops across {{ locations|join(', ') }}.">
+  <title>Ali Umair Group | Our shops and products</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="{{ url_for('static', filename='store.css') }}">
 </head>
 <body>
-  <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
-  <header class="store-nav">
-    <a class="store-brand" href="{{ url_for('public_store') }}"><span class="brand-symbol">A</span><span>ALI UMAIR <b>GROUP</b><small>ONE GROUP · MANY SHOPS</small></span></a>
-    <nav><a href="#catalogue">Explore products</a><a href="#about">About us</a>{% if current_user %}<a class="admin-link" href="{{ url_for('products') }}">Manage products ↗</a>{% else %}<a class="admin-link" href="{{ url_for('login') }}">Admin login ↗</a>{% endif %}</nav>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('public_store') }}"><span class="brand-mark">AU</span><span class="brand-name">Ali Umair Group<small>Built on trust, driven by purpose</small></span></a>
+    <nav class="site-nav">
+      <a href="#shops">Our shops</a>
+      <a href="#products">Products</a>
+      <a href="#about">About</a>
+      {% if current_user %}<a class="staff-link" href="{{ url_for('dashboard') }}">Open dashboard</a>{% else %}<a class="staff-link" href="{{ url_for('login') }}">Staff login</a>{% endif %}
+    </nav>
   </header>
+
   <main>
     <section class="hero">
-      <div class="hero-copy">
-        <span class="eyebrow"><i></i> THE OFFICIAL COLLECTION</span>
-        <h1>Everything you need.<br><span>All in one place.</span></h1>
-        <p>Discover products from across Ali Umair Group's shops. Explore the collection, compare prices, and find your next favourite.</p>
-        <a class="hero-cta" href="#catalogue">Explore the collection <span>↘</span></a>
-        <div class="hero-proof"><div class="proof-avatars"><span>A</span><span>U</span><span>G</span></div><div><b>One trusted group</b><small>Products from all our active shops</small></div></div>
+      <div class="hero-inner">
+        <h1>Everything your farm, workshop and vehicle needs, from one trusted group.</h1>
+        <p class="hero-sub">{{ shops|length }} shops across {{ locations|join(', ') }}. Search the full product list, check prices and message the shop that stocks it.</p>
+        <form class="hero-search" method="get" action="{{ url_for('public_store') }}#products" role="search">
+          <input type="search" name="q" value="{{ search }}" placeholder="Search seed, fertiliser, tyres, atta, lubricants..." aria-label="Search products">
+          <button type="submit">Search</button>
+        </form>
+        {% if categories %}<div class="hero-cats"><span>Popular:</span>{% for c in categories[:6] %}<a href="{{ url_for('public_store', cat=c.name) }}#products">{{ c.name }}</a>{% endfor %}</div>{% endif %}
       </div>
-      <div class="hero-art" aria-hidden="true">
-        <div class="art-orbit orbit-a"></div><div class="art-orbit orbit-b"></div>
-        <div class="art-core"><div class="core-glow"></div><div class="core-logo">A<span>U</span>G</div><small>ALI UMAIR GROUP</small></div>
-        <div class="float-card float-card-one"><span class="float-icon">✦</span><div><b>Curated for you</b><small>From our shops</small></div></div>
-        <div class="float-card float-card-two"><span class="float-icon purple">✓</span><div><b>One simple catalogue</b><small>Browse with ease</small></div></div>
-        <span class="spark spark-one">✳</span><span class="spark spark-two">✦</span>
-      </div>
-      <div class="hero-bottom"><span>01 / DISCOVER</span><span>MADE FOR EVERYDAY SHOPPING</span><span>SCROLL TO EXPLORE ↓</span></div>
     </section>
 
-    <section class="catalogue section-wrap" id="catalogue">
-      <div class="section-top"><div><span class="eyebrow dark-eyebrow">THE COLLECTION</span><h2>Find your next <span>favourite.</span></h2><p>Browse products from all our shops, all in one place.</p></div><div class="product-count"><strong>{{ products|length }}</strong><span>PRODUCT{% if products|length != 1 %}S{% endif %}<br>IN THIS VIEW</span></div></div>
-      <form class="filters" method="get" action="{{ url_for('public_store') }}">
-        <label class="search-field"><span>⌕</span><input type="search" name="q" value="{{ search }}" placeholder="Search products, categories, shops..."><button type="submit" aria-label="Search">→</button></label>
-        <label class="shop-select"><span>Shop</span><select name="shop" onchange="this.form.submit()"><option value="">All shops</option>{% for shop in shops %}<option value="{{ shop.id }}" {% if selected_shop == shop.id %}selected{% endif %}>{{ shop.name }}</option>{% endfor %}</select></label>
-        {% if search or selected_shop %}<a class="clear-filter" href="{{ url_for('public_store') }}">Clear filters ×</a>{% endif %}
-      </form>
-      <div class="product-grid">
-        {% for p in products %}
-        <article class="product-card" style="--delay:{{ (loop.index0 % 8) * 65 }}ms">
-          <div class="product-image">
-            {% if p.image_filename %}<img src="{{ url_for('static', filename='uploads/products/' ~ p.image_filename) }}" alt="{{ p.name }}" loading="lazy">{% else %}<div class="image-placeholder"><span>{{ p.category[:1]|upper if p.category else 'A' }}</span><small>ALI UMAIR GROUP</small></div>{% endif %}
-            <span class="category-chip">{{ p.category or 'General' }}</span>
-            {% if p.quantity > 0 %}<span class="availability"><i></i> In stock</span>{% else %}<span class="availability unavailable"><i></i> Ask availability</span>{% endif %}
-          </div>
-          <div class="product-info"><div class="shop-label">{{ p.shop_name }}</div><h3>{{ p.name }}</h3>{% if p.description %}<p class="product-description">{{ p.description }}</p>{% else %}<p class="product-description">A product from Ali Umair Group.</p>{% endif %}<div class="product-bottom"><div><small>PRICE</small><strong>Rs. {{ '{:,.2f}'.format(p.price_paisa / 100) }}</strong></div>{% if whatsapp_number %}<a class="inquire-btn" href="https://wa.me/{{ whatsapp_number }}?text={{ ('Assalam-o-Alaikum, I am interested in ' ~ p.name ~ ' from ' ~ p.shop_name ~ '.')|urlencode }}" target="_blank" rel="noopener">Enquire <span>↗</span></a>{% else %}<span class="shop-tag">{{ p.shop_name }}</span>{% endif %}</div></div>
-        </article>
-        {% else %}
-        <div class="empty-state"><div class="empty-icon">⌕</div><h3>No products found</h3><p>Try another search or select all shops to see the full collection.</p><a href="{{ url_for('public_store') }}">View all products ↗</a></div>
-        {% endfor %}
+    <section class="shops" id="shops">
+      <div class="wrap">
+        <div class="section-head"><h2>Our shops</h2><p>Each shop has its own colour. Select one to see only what it stocks.</p></div>
+        <div class="shop-grid">
+          {% for s in shops %}
+          <a class="shop-tile c{{ s.id % 8 }}{% if selected_shop == s.id %} on{% endif %}" href="{{ url_for('public_store', shop=s.id) }}#products">
+            <span class="shop-initial">{{ s.name.replace('Ali Umair ','')[:1] }}</span>
+            <span class="shop-text"><b>{{ s.name.replace('Ali Umair ','') }}</b><small>{{ s.location or 'Ali Umair Group' }}</small></span>
+            <span class="shop-count">{{ s.product_count }}<small>products</small></span>
+          </a>
+          {% endfor %}
+        </div>
       </div>
-      <div class="catalogue-foot"><span>ALI UMAIR GROUP</span><span>SHOWING {{ products|length }} PRODUCT{% if products|length != 1 %}S{% endif %}</span></div>
     </section>
-    <section class="about-band" id="about"><div class="about-mark">A<span>U</span>G</div><div><span class="eyebrow">ONE GROUP · MANY POSSIBILITIES</span><h2>Different shops.<br><span>One place to explore.</span></h2></div><p>Ali Umair Group brings products from its shops together in one simple catalogue. New products can be added by our team as the collection grows.</p></section>
+
+    <section class="catalogue" id="products">
+      <div class="wrap">
+        <div class="section-head row">
+          <div><h2>Products</h2><p>{{ total }} product{% if total != 1 %}s{% endif %}{% if selected_shop or category or search %} match your filters{% else %} available across all shops{% endif %}.</p></div>
+          <form class="filters" method="get" action="{{ url_for('public_store') }}#products">
+            <input type="search" name="q" value="{{ search }}" placeholder="Search products..." aria-label="Search products">
+            {% if category %}<input type="hidden" name="cat" value="{{ category }}">{% endif %}
+            <select name="shop" onchange="this.form.submit()" aria-label="Filter by shop"><option value="">All shops</option>{% for s in shops %}<option value="{{ s.id }}" {% if selected_shop == s.id %}selected{% endif %}>{{ s.name.replace('Ali Umair ','') }}</option>{% endfor %}</select>
+            <button type="submit" class="go">Search</button>
+          </form>
+        </div>
+
+        {% if categories %}
+        <div class="chips" role="list">
+          <a class="chip{% if not category %} on{% endif %}" href="{{ url_for('public_store', q=search or None, shop=selected_shop) }}#products">All</a>
+          {% for c in categories %}<a class="chip{% if category == c.name %} on{% endif %}" href="{{ url_for('public_store', q=search or None, shop=selected_shop, cat=c.name) }}#products">{{ c.name }} <em>{{ c.n }}</em></a>{% endfor %}
+        </div>
+        {% endif %}
+        {% if search or selected_shop or category %}<p class="clear"><a href="{{ url_for('public_store') }}#products">Clear all filters ×</a></p>{% endif %}
+
+        <div class="product-grid">
+          {% for p in products %}
+          <article class="card c{{ p.shop_id % 8 }}">
+            <div class="card-top">
+              {% if p.image_filename %}<img src="{{ url_for('static', filename='uploads/products/' ~ p.image_filename) }}" alt="{{ p.name }}" loading="lazy" decoding="async">{% else %}<span class="card-letter" aria-hidden="true">{{ (p.category or p.name)[:1]|upper }}</span>{% endif %}
+              <span class="card-cat">{{ p.category or 'General' }}</span>
+              {% if p.quantity > 0 %}<span class="stock in">In stock</span>{% else %}<span class="stock out">Ask availability</span>{% endif %}
+            </div>
+            <div class="card-body">
+              <h3>{{ p.name }}</h3>
+              {% if p.description %}<p>{{ p.description }}</p>{% endif %}
+              <div class="card-shop"><i></i>{{ p.shop_name.replace('Ali Umair ','') }}{% if p.shop_location %} <span>· {{ p.shop_location }}</span>{% endif %}</div>
+              <div class="card-foot">
+                <strong>{{ price(p.price_paisa) }}</strong>
+                {% if whatsapp_number %}<a class="ask" href="https://wa.me/{{ whatsapp_number }}?text={{ ('Assalam-o-Alaikum, I am interested in ' ~ p.name ~ ' from ' ~ p.shop_name ~ '.')|urlencode }}" target="_blank" rel="noopener">Ask on WhatsApp</a>{% endif %}
+              </div>
+            </div>
+          </article>
+          {% else %}
+          <div class="empty"><h3>No products found</h3><p>Try a different word, or clear the filters to see every product.</p><a class="btn" href="{{ url_for('public_store') }}#products">Show all products</a></div>
+          {% endfor %}
+        </div>
+
+        {% if pages > 1 %}
+        <nav class="pager" aria-label="Pages">
+          {% if page > 1 %}<a class="btn" href="{{ url_for('public_store', q=search or None, shop=selected_shop, cat=category or None, page=page-1) }}#products">‹ Previous</a>{% endif %}
+          <span>Page {{ page }} of {{ pages }}</span>
+          {% if page < pages %}<a class="btn solid" href="{{ url_for('public_store', q=search or None, shop=selected_shop, cat=category or None, page=page+1) }}#products">Next ›</a>{% endif %}
+        </nav>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="about" id="about">
+      <div class="wrap about-grid">
+        <div><h2>One group, {{ shops|length }} shops</h2><p>Ali Umair Group serves farmers, drivers and families across {{ locations|join(', ') }}. Prices and stock shown here are listed by each shop. For the latest availability, contact the shop directly.</p></div>
+        <ul class="loc-list">
+          {% for loc in locations %}<li><b>{{ loc }}</b><span>{% for s in shops if s.location == loc %}{{ s.name.replace('Ali Umair ','') }}{% if not loop.last %}, {% endif %}{% endfor %}</span></li>{% endfor %}
+        </ul>
+      </div>
+    </section>
   </main>
-  <footer class="store-footer"><a class="store-brand" href="{{ url_for('public_store') }}"><span class="brand-symbol">A</span><span>ALI UMAIR <b>GROUP</b><small>ONE GROUP · MANY SHOPS</small></span></a><span>© {{ today[:4] }} Ali Umair Group. All rights reserved.</span><a href="#catalogue">Back to top ↑</a></footer>
-  <script>
-    const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('visible'); observer.unobserve(entry.target); } }), {threshold: 0.08});
-    document.querySelectorAll('.product-card, .section-top, .filters, .about-band').forEach(el => observer.observe(el));
-  </script>
+
+  <footer class="site-footer">
+    <div class="wrap foot-row">
+      <span class="brand-mini"><span class="brand-mark sm">AU</span>Ali Umair Group</span>
+      <span>© {{ today[:4] }} Ali Umair Group. All rights reserved.</span>
+      <a href="#top" onclick="window.scrollTo({top:0});return false;">Back to top ↑</a>
+    </div>
+  </footer>
 </body>
 </html>
